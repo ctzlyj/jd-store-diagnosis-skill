@@ -98,6 +98,40 @@ test('auth failure stops requests and request budget is enforced', async () => {
   assert.equal(budgetReport.stopReason, 'REQUEST_BUDGET');
 });
 
+test('reset retry stays inside the verified scan budget and never retries a lost identity', async () => {
+  const first = fixture();
+  await assert.rejects(runInspection({...options, invoke:async (api) => {
+    first.calls.push(api);
+    throw new Error('READ_CONNECTION_RESET');
+  }}), /READ_CONNECTION_RESET/);
+  assert.deepEqual(first.calls, ['GET.sp-seller.v0.venderinfo']);
+
+  const data = fixture();
+  const report = await runInspection({...options, maxRequests:2, invoke:async (...args) => {
+    if (args[0].endsWith('.products')) throw new Error('READ_CONNECTION_RESET');
+    return data.invoke(...args);
+  }});
+  assert.equal(report.requestCount, 2);
+  assert.equal(report.readRetries, 0);
+  assert.equal(report.sources.products.errorCode, 'READ_CONNECTION_RESET');
+  assert.equal(report.scope.inventoryComplete, false);
+});
+
+test('explicit permission denial is separate from authentication and never retried as a reset', async () => {
+  const data = fixture();
+  let reads = 0;
+  const report = await runInspection({...options, invoke:async (...args) => {
+    if (args[0].endsWith('.products')) {
+      reads += 1;
+      return {success:false,errorList:[{code:'403',message:'无权限'}]};
+    }
+    return data.invoke(...args);
+  }});
+  assert.equal(reads, 1);
+  assert.equal(report.readRetries, 0);
+  assert.equal(report.sources.products.errorCode, 'PERMISSION_DENIED');
+});
+
 test('pagination rejects duplicates, incomplete pages and changing totals', async () => {
   const response = rows => ({ success: true, data: rows, paginationData: { totalItems: 3 } });
   await assert.rejects(readPages(async () => response([{ id: '1' }, { id: '1' }]), 'GET.test', {}, { pageSize: 2, idKey: 'id' }), /DUPLICATE_ROW/);
