@@ -27,6 +27,13 @@
    `deptLevl=2&deptId2Str=17603,16336&erpDeptSign=cateDeptGlb&dateType=day&date=<end>&startDate=<start>&endDate=<end>`
    `&channel=0&shopType=-999999&placeChannelLevl=0&groupType=corpTypeCd1&type=1&groupId=-999999&searchStr=<店铺名>`
    （`getGridDetailData` 要去掉 `groupId`/`shopStatus`，加 `firstPlaceCdPro`/`secondPlaceCdPro`/`thirdPlaceCdPro` 空值）
+
+   **店名搜不到时的兜底（2026-11-30 川奈浴卫浴经营部1实测）**：GE 的 `searchStr` 按存储名匹配，
+   用户给的店名、公开页标题、商智显示名可能三不一致（该店三个名字：用户"川奈浴卫浴经营部1"、
+   公开页"川奈浴卫浴经营部"、商智"川奈浴Kawana沐浴甄选店"），搜不到就不会返回 shopId。
+   此时若已持有店铺ID，**跳过本步直接进第 3 步**：`getAuthorityToSz?shopId=<已知ID>` 仍能返回有效 `szUrl`
+   （哪怕名称搜索为空）；逐日 `getGridDetailData` 也支持直接传 `shopIds=<已知ID>` 取数。
+   身份核对只能靠店铺ID对账，名称不一致要在报告里写明待商家核对，不能互相当作同一主体。
 3. **换取商智会话**
    `GET http://ge.back.jd.com/hjy/ge/shopAnalysis/shopDetail/getAuthorityToSz?shopId=<shopId>`
    → 取 `body.szUrl`，`goto("http://" + szUrl)` 并等待 ~8s。落地到
