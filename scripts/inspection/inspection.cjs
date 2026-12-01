@@ -2,7 +2,7 @@ const summaries = require('./vendor/core.cjs');
 const rules = require('./vendor/merchant-sync.cjs');
 const { ALLOWED, requireProfile, assertSuccess, responseRows, createOfficialInvoker, readIdentity, readPages } = require('./transport.cjs');
 
-const SKILL_VERSION = '0.2.1';
+const SKILL_VERSION = '0.2.2';
 const TITLES = ['在售商品供给', '商品信息健康', '价格竞争力', '近30天零动销', '动销商品零库存规格', '商品违规违约单', '待出库超过24小时', '客服未回复', '违规待整改商品', '商品审核异常', '官方素材待优化项', '客服低分评价'];
 const MATERIAL_FACTORS = new Set(['hasMainVideo', 'isImgWhite', 'hasShortTitle', 'hasTransImg', 'hasSellPointImg', 'hasSceneImg', 'hasElectronicManual', 'sellPointNum', 'hasLongImage', 'squareMainImageQuality', 'longMainImageQuality']);
 const ACTIONS = {
@@ -19,7 +19,7 @@ const ACTIONS = {
   R11: '素材优化：短标题/卖点/白底/透图/场景图建议用 jd-material-pop；主图批量重制用 jd-jingmai-batch-image-refresh；主图视频/长图用 jdo-product-material；电子说明书用 jdo-product-manual。',
   R12: '低分评价：建议用 jdo-support-data 复核评价与客服记录，安排回访处理。',
 };
-const SAFE_ERRORS = new Set(['AUTH_REQUIRED', 'RATE_LIMIT', 'API_FAILED', 'CLI_EXECUTION_FAILED', 'INVALID_RESPONSE', 'TOTAL_CHANGED', 'DUPLICATE_ROW', 'INCOMPLETE_PAGE', 'ROW_ID_MISSING', 'ITEM_LIMIT', 'TOTAL_MISMATCH', 'PAGE_LIMIT', 'DATA_SCOPE_MISMATCH', 'REQUEST_BUDGET', 'FAILURE_LIMIT']);
+const SAFE_ERRORS = new Set(['AUTH_REQUIRED', 'PERMISSION_DENIED', 'READ_CONNECTION_RESET', 'RATE_LIMIT', 'API_FAILED', 'CLI_EXECUTION_FAILED', 'INVALID_RESPONSE', 'TOTAL_CHANGED', 'DUPLICATE_ROW', 'INCOMPLETE_PAGE', 'ROW_ID_MISSING', 'ITEM_LIMIT', 'TOTAL_MISMATCH', 'PAGE_LIMIT', 'DATA_SCOPE_MISMATCH', 'REQUEST_BUDGET', 'FAILURE_LIMIT']);
 
 function numberOrNull(value) {
   if (value === null || value === undefined || value === '') return null;
@@ -49,7 +49,7 @@ async function runInspection({ profile, shopId, shopName, scope = 'sample', limi
   const sources = {};
   let stopReason = null;
   let consecutiveFailures = 0;
-  const request = async (api, params) => {
+  const readOnce = async (api, params) => {
     if (!ALLOWED.has(api)) throw new Error('READ_ONLY_API_REQUIRED');
     if (stopReason) throw new Error(stopReason);
     if (audit.length >= maxRequests) { stopReason = 'REQUEST_BUDGET'; throw new Error(stopReason); }
@@ -71,8 +71,19 @@ async function runInspection({ profile, shopId, shopName, scope = 'sample', limi
       throw new Error(code);
     }
   };
-  const shop = await readIdentity((api, params) => request(api, params), profile);
+  const shop = await readIdentity((api, params) => readOnce(api, params), profile);
   if (shop.shopId !== String(shopId) || shop.shopName !== shopName) throw new Error('SHOP_IDENTITY_MISMATCH');
+  let readRetries = 0;
+  const request = async (api, params) => {
+    try {
+      return await readOnce(api, params);
+    } catch (error) {
+      if (error.message !== 'READ_CONNECTION_RESET' || readRetries || stopReason || audit.length >= maxRequests) throw error;
+      // The shop has been verified and the allowlist is GET-only. Both attempts consume the original budget.
+      readRetries += 1;
+      return readOnce(api, params);
+    }
+  };
   const collect = async (key, action) => {
     try {
       const result = await action();
@@ -278,7 +289,7 @@ async function runInspection({ profile, shopId, shopName, scope = 'sample', limi
   const partial = Boolean(stopReason) || failures.length > 0 || findings.some(item => ['unavailable', 'partial'].includes(item.status));
   return { schemaVersion: 1, skillVersion: SKILL_VERSION, source: 'official-jdo-cli', readOnly: true, status: partial ? 'partial' : scope === 'sample' ? 'sampled' : 'complete', startedAt, finishedAt: now().toISOString(), shop, profile,
     scope: { kind: scope, wholeStore: scope === 'full' && inventoryComplete, requestedProductLimit: scope === 'sample' ? limit : null, inspectedProducts: products.length, inspectedSkus: skuIds.size, reportedOnSaleProducts: inventory.reportedTotal, inventoryComplete, pendingOrdersWindowDays: 30, customerServiceWindow: window },
-    findings, products, sources, failures, stopReason, requestCount: audit.length, audit,
+    findings, products, sources, failures, stopReason, readRetries, requestCount: audit.length, audit,
     limitations: ['只读诊断，不生成或派发任务，不执行整改。', '分页为本次采集时点，不是平台原子快照；数据变化时应重跑核对。', '未读取的字段和不完整结果不视为正常。', '素材诊断仅使用官方健康问题因子，不替代逐素材槽位审核。', '待出库诊断仅覆盖最近30天创建的待出库订单。'] };
 }
 
@@ -324,7 +335,7 @@ function formatMarkdown(report, baselineSummary = null) {
     '', `- 汇总：新增 ${baselineSummary.summary.new}、持续 ${baselineSummary.summary.continued}、已恢复 ${baselineSummary.summary.resolved}、无法判定 ${baselineSummary.summary.inconclusive}。`,
     '', '- 「已恢复」只表示本次已读数据不再触发该规则，不是对整改与销量恢复的因果归因。',
   ] : [];
-  return [`# POP店铺官方巡检诊断（R01-R12）`, '', `店铺：${escape(report.shop.shopName)}（${report.shop.shopId}，venderId ${escape(report.shop.venderId)}）`, `采集时间：${report.startedAt} → ${report.finishedAt}`, `范围：${report.scope.kind === 'sample' ? '抽样，不能代表全店' : report.scope.wholeStore ? '全店在售商品已遍历；各诊断域覆盖见明细' : '全店巡检未完成'}`, `已读：${report.scope.inspectedProducts} 个商品 / ${report.scope.inspectedSkus} 个规格；请求 ${report.requestCount} 次。`, '', '| 诊断项 | 状态 | 数量 | 结论 |', '|---|---|---:|---|', ...report.findings.map(item => `| ${item.code} ${item.title} | ${statuses[item.status]} | ${item.actual ?? '未知'} | ${escape(item.message)} |`), ...actionLines, ...recheckLines, '', '## 失败清单', ...report.failures.map(item => `- ${item.source}: ${item.errorCode}`), ...(report.failures.length ? [] : ['- 无请求或分页失败。']), '', '## 边界与说明', ...report.limitations.map(item => `- ${item}`), ''].join('\n');
+  return [`# POP店铺官方巡检诊断（R01-R12）`, '', `店铺：${escape(report.shop.shopName)}（${report.shop.shopId}，venderId ${escape(report.shop.venderId)}）`, `采集时间：${report.startedAt} → ${report.finishedAt}`, `范围：${report.scope.kind === 'sample' ? '抽样，不能代表全店' : report.scope.wholeStore ? '全店在售商品已遍历；各诊断域覆盖见明细' : '全店巡检未完成'}`, `已读：${report.scope.inspectedProducts} 个商品 / ${report.scope.inspectedSkus} 个规格；请求 ${report.requestCount} 次。`, '', '| 诊断项 | 状态 | 数量 | 结论 |', '|---|---|---:|---|', ...report.findings.map(item => `| ${item.code} ${item.title} | ${statuses[item.status]} | ${item.actual ?? '未知'} | ${escape(item.message)} |`), ...actionLines, ...recheckLines, '', '## 失败清单', ...report.failures.map(item => `- ${item.source}: ${item.errorCode}${item.errorCode === 'READ_CONNECTION_RESET' ? '（只读连接被重置，数据待核）' : ''}`), ...(report.failures.length ? [] : ['- 无请求或分页失败。']), '', '## 边界与说明', ...report.limitations.map(item => `- ${item}`), ''].join('\n');
 }
 
 module.exports = { runInspection, formatMarkdown, compareWithBaseline, readPages, createOfficialInvoker, readIdentity, ACTIONS, SKILL_VERSION };

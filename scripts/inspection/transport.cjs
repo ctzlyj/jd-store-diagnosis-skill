@@ -14,16 +14,44 @@ const ALLOWED = new Set([
 ]);
 
 function requireProfile(profile) {
-  if (typeof profile !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(profile)) throw new Error('PROFILE_REQUIRED');
+  if (typeof profile !== 'string' || profile.toLowerCase() === 'default' || !/^[A-Za-z0-9_-]{1,64}$/.test(profile)) throw new Error('PROFILE_REQUIRED');
   return profile;
 }
 
 function assertSuccess(result) {
   if (result?.success === true) return result;
   const text = JSON.stringify(result?.errorList || result?.error || '');
-  if (/401|403|token.*expir|unauthor|授权|权限不足|登录失效|credential/i.test(text)) throw new Error('AUTH_REQUIRED');
+  if (/\b403\b|forbidden|permission.denied|权限不足|无权限/i.test(text)) throw new Error('PERMISSION_DENIED');
+  if (/\b401\b|token.*expir|unauth|未授权|需要授权|未登录|登录失效|invalid.credential/i.test(text)) throw new Error('AUTH_REQUIRED');
   if (/429|限流|频繁|rate.?limit|throttl/i.test(text)) throw new Error('RATE_LIMIT');
+  if (connectionReset(text)) throw new Error('READ_CONNECTION_RESET');
   throw new Error('API_FAILED');
+}
+
+function connectionReset(text) {
+  return /\b(?:ECONNRESET|WSAECONNRESET)\b|(?:wsarecv|errno|winerror|winsock)[^\n]{0,40}\b10054\b|connection (?:was )?(?:reset|forcibly closed)|远程主机强迫关闭了一个现有的连接|连接被(?:远端|远程主机)重置/i.test(text);
+}
+
+function readFailureFeedback(code) {
+  if (code === 'READ_CONNECTION_RESET') return { message: '官方只读请求连接被重置，本次读数待核。沿原 Profile 核对并续查即可。' };
+  if (code === 'PERMISSION_DENIED') return { message: '当前账号没有这项只读数据权限，请核对账号可读范围。' };
+  return {};
+}
+
+function cliReadFailure(error) {
+  // execFile keeps the platform's JSON on stdout even for a nonzero CLI exit.
+  for (const output of [error.stdout, error.stderr]) {
+    if (typeof output !== 'string') continue;
+    let envelope;
+    try { envelope = JSON.parse(output); } catch { continue; }
+    if (envelope?.success === false) {
+      try { assertSuccess(envelope); } catch (business) { return business; }
+    }
+  }
+  if (connectionReset([error.code, error.stdout, error.stderr].filter(Boolean).join('\n'))) {
+    return new Error('READ_CONNECTION_RESET');
+  }
+  return new Error('CLI_EXECUTION_FAILED');
 }
 
 function responseRows(response) {
@@ -47,8 +75,8 @@ function createOfficialInvoker({ cliPath, run = promisify(execFile), intervalMs 
     let stdout;
     try {
       ({ stdout } = await run(cliPath, args, { windowsHide: true, shell: false, timeout: 35000, maxBuffer: 16 * 1024 * 1024, encoding: 'utf8' }));
-    } catch {
-      throw new Error('CLI_EXECUTION_FAILED');
+    } catch (error) {
+      throw cliReadFailure(error);
     }
     try { return JSON.parse(stdout); }
     catch { throw new Error('INVALID_RESPONSE'); }
@@ -100,4 +128,4 @@ async function readPages(invoke, api, params, { pageSize = 50, maxItems = 50000,
   }
 }
 
-module.exports = { ALLOWED, requireProfile, assertSuccess, responseRows, createOfficialInvoker, readIdentity, readPages };
+module.exports = { ALLOWED, requireProfile, assertSuccess, responseRows, createOfficialInvoker, readIdentity, readPages, readFailureFeedback };

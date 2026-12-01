@@ -72,7 +72,7 @@ async function main(args) {
     const markdownPath = path.join(runDirectory, 'report.md');
     fs.writeFileSync(jsonPath, JSON.stringify(report, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     fs.writeFileSync(markdownPath, formatMarkdown(report, baselineSummary), { flag: 'wx', mode: 0o600 });
-    console.log(JSON.stringify({ status: report.status, shop: report.shop, scope: report.scope, requestCount: report.requestCount, failures: report.failures, stopReason: report.stopReason, recheck: baselineSummary, jsonPath, markdownPath }, null, 2));
+    console.log(JSON.stringify({ status: report.status, shop: report.shop, scope: report.scope, requestCount: report.requestCount, readRetries:report.readRetries, failures: report.failures, stopReason: report.stopReason, recheck: baselineSummary, jsonPath, markdownPath }, null, 2));
     if (report.status === 'partial') process.exitCode = 2;
   } finally {
     fs.closeSync(lock);
@@ -82,7 +82,8 @@ async function main(args) {
 
 if (require.main === module) main(process.argv.slice(2)).catch(error => {
   const code = /^[A-Z][A-Z0-9_]{2,80}$/.test(error.message || '') ? error.message : 'LOCAL_OPERATION_FAILED';
-  console.error(JSON.stringify({ status: 'failed', errorCode: code }));
+  const { readFailureFeedback } = require('./transport.cjs');
+  console.error(JSON.stringify({ status: 'failed', errorCode: code, ...readFailureFeedback(code) }));
   process.exitCode = 1;
 });
 

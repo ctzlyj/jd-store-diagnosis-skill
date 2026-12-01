@@ -18,6 +18,12 @@ def fixture_cli():
         return args[args.index(name) + 1]
     assert args[0] == 'invoke' and arg('--method') == 'GET' and arg('--profile') == 'fixture-pop'
     kind = arg('--url').rsplit('/', 1)[-1]
+    directory = Path(os.environ['JDO_CLI_PATH']).resolve().parent
+    reset = directory / f'{kind}-reset-once'
+    if reset.is_file():
+        reset.unlink()
+        print('fixture private detail: read tcp: wsarecv: connection was forcibly closed by the remote host', file=sys.stderr)
+        raise SystemExit(1)
     rows = []
     if kind == 'venderinfo':
         print(json.dumps({'success': True, 'data': {'venderId': '200002', 'shopBaseInfo': {
@@ -72,12 +78,12 @@ def run_contract(state, *, merchant=None, inspection=None, validator=None):
     cli = install_fixture(state)
     env = dict(os.environ, JDO_CLI_PATH=str(cli), HEIDENG_MERCHANT_HOME=str(state), HOME=str(state),
                USERPROFILE=str(state), PYTHONUTF8='1')
-    def call(command, codes=(0,)):
+    def call(command, codes=(0,), *, diagnostic_error=False):
         proc = subprocess.run(command, env=env, capture_output=True, text=True,
                               encoding='utf-8', errors='replace', timeout=120)
         if proc.returncode not in codes:
             raise AssertionError((proc.returncode, proc.stderr[-800:], proc.stdout[-800:]))
-        return proc.stdout
+        return proc.stderr if diagnostic_error else proc.stdout
     root = Path(__file__).resolve().parents[1]
     if merchant:
         skills = state/'skills'
@@ -90,9 +96,19 @@ def run_contract(state, *, merchant=None, inspection=None, validator=None):
     else:
         inspection = inspection or ['node', str(root/'scripts/inspection/cli.cjs')]
         validator = validator or [sys.executable, str(root/'scripts/validate_report.py')]
+    (cli.parent/'venderinfo-reset-once').touch()
+    failed = call(inspection + ['identity','--profile','fixture-pop'], (1,), diagnostic_error=True)
+    error = json.loads(failed)
+    assert error['errorCode'] == 'READ_CONNECTION_RESET' and '待核' in error['message'] and 'fixture private' not in failed
+    # After a real identity read the scanner can spend one request on the same safe GET.
+    (cli.parent/'products-reset-once').touch()
     scan = json.loads(call(inspection + ['scan','--scope','full','--profile','fixture-pop',
                        '--shop-id','200001','--shop-name','sample','--output',str(state/'output')], (0, 2)))
     report = json.loads(Path(scan['jsonPath']).read_text(encoding='utf-8'))
+    assert report['readRetries'] == 1 and report['requestCount'] == len(report['audit'])
+    product_reads = [a for a in report['audit'] if a['api'] == 'GET.sp-product.v0.products']
+    assert [r['status'] for r in product_reads] == ['failed','ok']
+    assert product_reads[0]['errorCode'] == 'READ_CONNECTION_RESET'
     findings = {item['code']: item for item in report['findings']}
     assert set(findings) == {f'R{i:02}' for i in range(1,13)} and report['readOnly'] is True
     assert findings['R03']['evidence']['starCoverage'] == {
