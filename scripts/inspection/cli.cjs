@@ -34,6 +34,18 @@ function parseArguments(args) {
 }
 
 async function main(args) {
+  if (args[0] === 'surewin-catalogue') {
+    const source = [path.join(__dirname, '..', 'surewin_catalogue.py'), path.join(__dirname, 'surewin_catalogue.py')]
+      .find(file => fs.existsSync(file));
+    if (!source) throw new Error('SUREWIN_ENTRY_NOT_INSTALLED');
+    const {spawnSync} = require('node:child_process');
+    const result = spawnSync(process.env.HEIDENG_PYTHON_EXECUTABLE || 'python', [source, ...args.slice(1)], {
+      stdio:'inherit', windowsHide:true, shell:false, env:{...process.env, HEIDENG_NODE_EXECUTABLE:process.execPath}
+    });
+    if (result.error || result.status == null) throw new Error('SUREWIN_RUNTIME_UNAVAILABLE');
+    process.exitCode = result.status;
+    return;
+  }
   const options = parseArguments(args);
   if (options.command === 'help') {
     console.log('POP店铺诊断：官方京麦CLI只读巡检（R01-R12）\nidentity --profile NAME\nscan --profile NAME --shop-id ID --shop-name NAME [--scope sample --limit 1|10] [--scope full] [--baseline 前次report.json] [--max-requests 2000] [--output DIRECTORY] [--dry-run]\n只读诊断：固定官方GET白名单，无任务队列、无平台写入、无自动登录。报告默认保存到用户目录 .jd-store-diagnosis/runs/<运行目录>/。');
