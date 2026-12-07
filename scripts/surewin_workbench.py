@@ -163,7 +163,7 @@ def _spu(row,headers,cells=None):
 
 def _num(value):
     text=str(value or '').strip()
-    return text if DECIMAL.fullmatch(text) and any(c in '123456789' for c in text) else None
+    return text if DECIMAL.fullmatch(text) else None
 
 
 def _dialog(page,row,sid,guard):

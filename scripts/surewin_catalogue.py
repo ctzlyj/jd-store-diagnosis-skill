@@ -11,7 +11,15 @@ import subprocess
 import sys
 from uuid import uuid4
 
-from surewin_workbench import read_workbench
+def read_workbench(inventory, endpoint=None):
+    try:
+        from surewin_workbench import read_workbench as inspect_page
+    except ModuleNotFoundError as error:
+        if (error.name or '').split('.')[0] != 'playwright':
+            raise
+        return {'checkedShop': {}, 'eligible': {'complete': False, 'rows': []},
+                'active': {'complete': False, 'rows': []}, 'issue': 'browser-driver-unavailable'}
+    return inspect_page(inventory, endpoint)
 
 
 def number(value):
@@ -19,7 +27,7 @@ def number(value):
         return None
     try:
         val=Decimal(str(value).strip())
-        if val.is_finite() and val>0:
+        if val.is_finite() and val >= 0:
             return format(val.normalize(),'f')
     except InvalidOperation:
         pass

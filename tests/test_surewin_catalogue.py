@@ -7,6 +7,22 @@ from surewin_catalogue import build_report
 
 
 class CatalogueTest(unittest.TestCase):
+    def test_explicit_zero_preserved_and_missing_driver_does_not_invent_eligibility(self):
+        from unittest.mock import patch
+        from surewin_catalogue import number, read_workbench
+        from surewin_workbench import _num
+        self.assertEqual(number(_num('0.00')), '0')
+        self.assertIsNone(number(_num('')))
+        original = __import__
+        def missing_driver(name, *args, **kwargs):
+            if name == 'surewin_workbench':
+                raise ModuleNotFoundError('driver unavailable', name='playwright')
+            return original(name, *args, **kwargs)
+        with patch('builtins.__import__', side_effect=missing_driver):
+            views = read_workbench({'rows': [{'spuId': '9'}]})
+        self.assertFalse(views['eligible']['complete'])
+        self.assertEqual(views['issue'], 'browser-driver-unavailable')
+
     def test_prefill_limit_and_selected_tier_do_not_overwrite_each_other(self):
         inventory={'shop':{'shopId':'11','venderId':'21','shopName':'Fixture','profile':'fixture'},
                    'rows':[{'spuId':str(i),'title':f'产品{i}'} for i in (701,702,703,704,705)],'complete':True,'officialCalls':3}
