@@ -56,6 +56,22 @@ class Operations(unittest.TestCase):
             with self.assertRaises(ValueError):
                 replenish(sample(),stock)
 
+    def test_conflicting_receipts(self):
+        for change in [dict(ok=False),dict(hasNextPage=True),dict(paginationData={"totalPages":2})]:
+            with self.assertRaises(ValueError):
+                replenish(sample(),dict(snapshot(), **change))
+        for change in [dict(storeId="1"),dict(asOf="2026-03-01T00:00:00Z"),dict(periodDays=7)]:
+            data=sample()
+            data["warehouses"][0].update(change)
+            with self.assertRaises(ValueError):
+                replenish(data,snapshot())
+        extra=dict(warehouseId="010",onHand=0)
+        with self.assertRaises(ValueError):
+            normalize_stock(dict(snapshot(),warehouses=snapshot()["warehouses"]+[extra]))
+        for invalid in [dict(skuId="0404",erpCode="99"),dict(skuId="405",erpCode="99",supplyCost=1.3)]:
+            with self.assertRaises(ValueError):
+                erp(record(rows=[dict(skuId="404",erpCode="0098"),invalid]))
+
     def test_bp_projection(self):
         snap=snapshot()
         bp=dict(snap, source="bpcli", complete=True)

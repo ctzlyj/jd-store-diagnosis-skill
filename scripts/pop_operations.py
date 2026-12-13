@@ -46,6 +46,8 @@ def count(value):
 
 def number(value, rate=False):
     # Reject binary floats, exponents, formulas and unspecified units.
+    if type(value) not in (str, int):
+        raise ValueError("金额与比例须使用十进制字符串或整数")
     raw = str(value)
     percent = rate and raw.endswith("%")
     text = raw[:-1] if percent else raw
@@ -111,17 +113,24 @@ def normalize_stock(data):
     if source not in ("jdo-cli", "bpcli", "warehouse-export"):
         raise ValueError("库存来源不明确")
     if (data.get("status") != "checked" or data.get("readOnly") is not True
-            or data.get("complete", source == "jdo-cli") is not True or data.get("hasMore", False) is not False):
+            or data.get("complete", source == "jdo-cli") is not True
+            or data.get("ok", True) is not True or data.get("error")
+            or data.get("storeId") is not None or data.get("paginationData") is not None
+            or any(data.get(k, False) is not False for k in ("hasMore", "hasNext", "hasNextPage"))
+            or any(k in data for k in ("pageNum", "totalPages", "nextCursor", "cursor"))):
         raise ValueError("仅接受完整的只读库存回执")
+    observed = timestamp(data)
     locations = {}
     for row in rows(data, "warehouses"):
         key = identifier(row, "warehouseId")
-        if key in locations or row.get("storeId") is not None:
+        if key.startswith("0") or key in locations or row.get("storeId") is not None:
             raise ValueError("仓号重复或混入门店库存")
+        if row.get("asOf", observed) != observed:
+            raise ValueError("分仓现存量的时间不一致")
         if any(row.get(k, v) != v for k, v in ids.items()):
             raise ValueError("库存商品与所选商品不一致")
         locations[key] = count(row.get("onHand"))
-    return dict(ids, source=source, asOf=timestamp(data), warehouses=locations)
+    return dict(ids, source=source, asOf=observed, warehouses=locations)
 
 
 def bp_stock(request, read_verified_stock):
@@ -159,6 +168,9 @@ def replenish(data, stock, pack=1):
             key = identifier(row, "warehouseId")
             if key in seen or key not in snap["warehouses"] or "onHand" in row:
                 raise ValueError("仓库重复、缺失或提供了冲突的库存来源")
+            if (row.get("storeId") is not None or row.get("asOf", snap["asOf"]) != snap["asOf"]
+                    or count(row.get("periodDays", days)) != days):
+                raise ValueError("出库仓库类型、快照时间或周期不一致")
             if any(row.get(k, v) != v for k, v in ids.items()):
                 raise ValueError("出库明细的商品与所选商品不一致")
             seen.add(key)
@@ -204,9 +216,9 @@ def erp(data):
     for row in rows(data):
         sku = identifier(row, "skuId")
         code = label(row, "erpCode")
-        if sku in skus or code.casefold() in codes or code[0] in "=+-@":
+        if int(sku) in skus or code.casefold() in codes or code[0] in "=+-@":
             raise ValueError("SKU 或 ERP 编码重复、冲突或不适用，组合商品须另核")
-        skus.add(sku)
+        skus.add(int(sku))
         codes.add(code.casefold())
         pair = dict(skuId=sku, erpCode=code)
         if "supplyCost" in row:
@@ -317,11 +329,11 @@ def supplement(text):
             raise ValueError(f"第 {reader.line_num} 行列数错误")
         row = dict(zip(header, (s.strip() for s in values)))
         spu, shop = row["SPU"], row["店铺名称"]
-        if not shop or not re.fullmatch(r"[0-9]+", spu):
+        if not shop or not re.fullmatch(r"[0-9]{1,32}", spu) or not int(spu):
             raise ValueError(f"第 {reader.line_num} 行须有店名和明确 SPU，不能只凭货号归并")
-        if (shop, spu) in seen:
+        if (shop, int(spu)) in seen:
             raise ValueError(f"第 {reader.line_num} 行存在同名店同 SPU 多条记录，需核对")
-        seen.add((shop, spu))
+        seen.add((shop, int(spu)))
         output.append(dict(line=reader.line_num, spu=spu, cost=number(row["商品成本"]),
                            returnRate=number(row["退货率"], rate=True),
                            jdPrice=number(row["京东价"]), effectivePrice=number(row["到手价"])))
