@@ -65,9 +65,16 @@ def window(period):
     return period
 
 
+def check_money_basis(data):
+    if not isinstance(data, dict) or data.get("currency", "CNY") not in ("CNY", "RMB", "人民币") or (
+            data.get("moneyUnit", "元") not in ("元", "人民币元", "yuan")):
+        raise ValueError("请先核对并统一币种和金额单位，当前仅接受人民币元")
+
+
 def profit(data):
     """A scenario estimate using delivered units, one price and known period spend."""
     result = scope(data)
+    check_money_basis(data)
     period = window(data.get("period"))
     if data.get("adPeriod") != period:
         raise ValueError("广告费与成交统计期间不一致")
@@ -114,7 +121,8 @@ def normalize_stock(data):
         raise ValueError("库存来源不明确")
     if (data.get("status") != "checked" or data.get("readOnly") is not True
             or data.get("complete", source == "jdo-cli") is not True
-            or data.get("ok", True) is not True or data.get("error")
+            or data.get("ok", True) is not True or data.get("error") or data.get("errorList")
+            or data.get("success", True) is not True or data.get("partial", False) is not False
             or data.get("storeId") is not None or data.get("paginationData") is not None
             or any(data.get(k, False) is not False for k in ("hasMore", "hasNext", "hasNextPage"))
             or any(k in data for k in ("pageNum", "totalPages", "nextCursor", "cursor"))):
@@ -130,6 +138,8 @@ def normalize_stock(data):
         if any(row.get(k, v) != v for k, v in ids.items()):
             raise ValueError("库存商品与所选商品不一致")
         locations[key] = count(row.get("onHand"))
+    if "totalItems" in data and count(data["totalItems"]) != len(locations):
+        raise ValueError("库存回执仓库行数不完整")
     return dict(ids, source=source, asOf=observed, warehouses=locations)
 
 
@@ -212,6 +222,7 @@ def reviews(data):
 
 def erp(data):
     result = scope(data)
+    check_money_basis(data)
     pairs, skus, codes = [], set(), set()
     for row in rows(data):
         sku = identifier(row, "skuId")
@@ -221,6 +232,7 @@ def erp(data):
         skus.add(int(sku))
         codes.add(code.casefold())
         pair = dict(skuId=sku, erpCode=code)
+        check_money_basis(row)
         if "supplyCost" in row:
             pair["supplyCost"] = format(number(row["supplyCost"]), "f")
         if "weight" in row:

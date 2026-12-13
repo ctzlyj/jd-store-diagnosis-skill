@@ -33,6 +33,7 @@ class Operations(unittest.TestCase):
                       returnRate="5%", feeRate="10%", adSpend="100", adPeriod=["2026-10-01","2026-10-07"])
         self.assertEqual(profit(data)["estimatedContribution"], "280.00")
         for change in [dict(units=None, orders=10), dict(adSpend=None), dict(returnRate="1"),
+                       dict(currency="USD"), dict(moneyUnit="分"),
                        dict(feeRate="500%"), dict(adPeriod=["2026-10-07","2026-10-07"])]:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 profit(dict(data, **change))
@@ -57,7 +58,8 @@ class Operations(unittest.TestCase):
                 replenish(sample(),stock)
 
     def test_conflicting_receipts(self):
-        for change in [dict(ok=False),dict(hasNextPage=True),dict(paginationData={"totalPages":2})]:
+        for change in [dict(ok=False),dict(hasNextPage=True),dict(paginationData={"totalPages":2}),
+                       dict(success=False),dict(errorList=[{}]),dict(partial=True),dict(totalItems=4)]:
             with self.assertRaises(ValueError):
                 replenish(sample(),dict(snapshot(), **change))
         for change in [dict(storeId="1"),dict(asOf="2026-03-01T00:00:00Z"),dict(periodDays=7)]:
